@@ -1,0 +1,2148 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const http = require('http');
+const express = require('express');
+const bcrypt = require('bcryptjs');
+const { Server } = require('socket.io');
+
+const ROOT = __dirname;
+const DB_FILE = path.join(ROOT, 'database.json');
+const PORT = Number(process.env.PORT || 3000);
+
+const ADMIN_CODE = String(process.env.ADMIN_CODE || 'awerty');
+const CREATOR_PASSWORD = String(
+  process.env.CREATOR_PASSWORD || 'UltraCreator-ChangeMe-2026'
+);
+
+const DAY = 24 * 60 * 60 * 1000;
+const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+
+const app = express();
+const server = http.createServer(app);
+
+const io = new Server(server, {
+  maxHttpBufferSize: 12 * 1024 * 1024,
+  cors: {
+    origin: true,
+    credentials: true
+  }
+});
+
+app.disable('x-powered-by');
+app.use(express.json({ limit: '30mb' }));
+
+const DEFAULT_THEME = {
+  accent: '#5865f2',
+  accent2: '#8b5cf6',
+  headerStart: '#243bff',
+  headerEnd: '#8d4fff',
+  nameStart: '#ffffff',
+  nameEnd: '#c4b5fd',
+  cover: 'aurora'
+};
+
+const FRAME_LIST = [
+  'frame-money',
+  'frame-chips',
+  'frame-neon',
+  'frame-gold',
+  'frame-fire',
+  'frame-holo',
+  'frame-ice',
+  'frame-space'
+];
+
+const COVER_LIST = ['aurora', 'sparks', 'matrix', 'waves'];
+
+const BASIC_BUBBLES = new Set([
+  'normal',
+  'tree',
+  'ice',
+  'neon',
+  'candy'
+]);
+
+const PREMIUM_BUBBLES = new Set([
+  'gold',
+  'space',
+  'lightning',
+  'dragon'
+]);
+
+const BASIC_REACTIONS = ['❤️', '😂', '👍', '🔥', '😮', '👏'];
+
+const PREMIUM_REACTIONS = [
+  '👑',
+  '💎',
+  '🚀',
+  '⚡',
+  '🦄',
+  '🛸',
+  '🖤'
+];
+
+const ALL_REACTIONS = [
+  ...BASIC_REACTIONS,
+  ...PREMIUM_REACTIONS,
+  '😍',
+  '🤣',
+  '😭',
+  '🤯',
+  '🥳',
+  '😎',
+  '🤝',
+  '🙏',
+  '🎉',
+  '💯',
+  '✨',
+  '🌈',
+  '🍀',
+  '☃️',
+  '🎄',
+  '🎁',
+  '☀️',
+  '🌙',
+  '👀',
+  '💜'
+];
+
+const GIFT_ROWS = [
+  ['Обычный', 'Леденец с бантиком', 1000, 'фото 1.png', '🍭'],
+  ['Обычный', 'Кровавый Носок', 1200, 'фото 2.png', '🧦'],
+  ['Обычный', 'Ледяной Носок', 1300, 'фото 3.png', '❄️'],
+  ['Обычный', 'Стиральная машина', 1500, 'фото 4.png', '🫧'],
+
+  ['Редкий', 'Глаз Блинк', 1700, 'фото 5.png', '👁️'],
+  ['Редкий', 'Чёрный Шар 8', 1900, 'фото 6.png', '🎱'],
+  ['Редкий', 'Красный Хищник', 2100, 'фото 7.png', '🔴'],
+  ['Редкий', 'Кнопка Чемпиона', 2400, 'фото 8.png', '1️⃣'],
+  ['Редкий', 'Кнопка Ангела', 2600, 'фото 9.png', '👼'],
+  ['Редкий', 'Блок Травы', 2900, 'фото 10.png', '🟩'],
+  ['Редкий', 'Слиток Fight Club', 3200, 'фото 11.png', '🧼'],
+
+  ['Легендарный', 'Кнопка Биткоин', 3600, 'фото 12.png', '🪙'],
+  ['Легендарный', 'Жемчужный Сёрф', 4000, 'фото 13.png', '🏄'],
+  ['Легендарный', 'Шкатулка Востока', 4400, 'фото 14.png', '👑'],
+  ['Легендарный', 'Пчела Buzzy Bee', 4800, 'фото 15.png', '🐝'],
+  ['Легендарный', 'Видеокарта Pro Gamer', 5200, 'фото 16.png', '🎮'],
+  ['Легендарный', 'Нокиа Brick 3310', 5600, 'фото 17.png', '📱'],
+  ['Легендарный', 'Золотой Слиток 1000g', 6000, 'фото 18.png', '🥇'],
+  ['Легендарный', 'Часы Blue Bezel', 6500, 'фото 19.png', '⌚'],
+  ['Легендарный', 'Часы с Бриллиантами', 7000, 'фото 20.png', '💎'],
+
+  ['Мифический', 'Кольцо Acid Green', 7500, 'фото 21.png', '💍'],
+  ['Мифический', 'Слиток Арт-Нуво', 8000, 'фото 22.png', '🔮'],
+  ['Мифический', 'Алмазный Блок 3106CT', 8500, 'фото 23.png', '💠'],
+  ['Мифический', 'Кепка Patriot', 9000, 'фото 24.png', '🧢'],
+  ['Мифический', 'Кепка Redrum', 9500, 'фото 25.png', '⛑️'],
+  ['Мифический', 'Кепка Капитана', 10000, 'фото 26.png', '🪽'],
+
+  ['Эксклюзив', 'Диско-Снуп Догг', 11500, 'фото 27.png', '🐶'],
+  ['Эксклюзив', 'Кепка RGB Глитч', 13000, 'фото 28.png', '🌈'],
+  ['Эксклюзив', 'Плюшевый Пепе Рождество', 15000, 'фото 29.png', '🎄'],
+  ['Эксклюзив', 'Плюшевый Пепе Red Pepple', 17000, 'фото 30.png', '❤️'],
+  ['Эксклюзив', 'Плюшевый Пепе X-Ray', 19000, 'фото 31.png', '🩻'],
+  ['Эксклюзив', 'Плюшевый Пепе Gucci Leap', 21000, 'фото 32.png', '🐆'],
+  ['Эксклюзив', 'Плюшевый Пепе Изумрудный', 23000, 'фото 33.png', '💚'],
+  ['Эксклюзив', 'Плюшевый Пепе Louis Vuitton', 25000, 'фото 34.png', '👜']
+];
+
+const GIFT_CATALOG = GIFT_ROWS.map((row, index) => ({
+  id: index + 1,
+  rarity: row[0],
+  name: row[1],
+  price: row[2],
+  image: `/${row[3]}`,
+  emoji: row[4]
+}));
+
+function now() {
+  return Date.now();
+}
+
+function uid() {
+  return crypto.randomUUID();
+}
+
+function cleanText(value, max = 5000) {
+  return String(value == null ? '' : value)
+    .replace(/\u0000/g, '')
+    .trim()
+    .slice(0, max);
+}
+
+function isHexColor(value) {
+  return /^#[0-9a-f]{6}$/i.test(String(value || ''));
+}
+
+function normalizeUsername(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function userRoom(username) {
+  return `user:${username}`;
+}
+
+function chatId(a, b) {
+  return `dm:${[a, b].sort().join(':')}`;
+}
+
+function defaultDatabase() {
+  return {
+    version: 1,
+    users: {},
+    messages: [],
+    community: [],
+    trades: []
+  };
+}
+
+function makeUser(username, passwordHash, extra = {}) {
+  return {
+    username,
+    passwordHash,
+    avatar: '',
+    createdAt: now(),
+    lastSeen: now(),
+    premium: false,
+    admin: false,
+    moderator: false,
+    title: '',
+    rubins: 0,
+    streak: 0,
+    lastRewardAt: 0,
+    violations: 0,
+    bannedUntil: 0,
+    bannedPermanent: false,
+    banReason: '',
+    gifts: [],
+    equippedGiftUid: null,
+    stickers: [],
+    frame: 'frame-neon',
+    theme: { ...DEFAULT_THEME },
+    quickReaction: '❤️',
+    ghostMode: false,
+    gameDealIds: [],
+    ...extra
+  };
+}
+
+function normalizeUser(user, username) {
+  const base = makeUser(username, user.passwordHash || '');
+  const result = {
+    ...base,
+    ...user,
+    username
+  };
+
+  result.theme = {
+    ...DEFAULT_THEME,
+    ...(user.theme || {})
+  };
+
+  if (!Array.isArray(result.gifts)) result.gifts = [];
+  if (!Array.isArray(result.stickers)) result.stickers = [];
+  if (!Array.isArray(result.gameDealIds)) result.gameDealIds = [];
+
+  return result;
+}
+
+function loadDatabase() {
+  if (!fs.existsSync(DB_FILE)) return defaultDatabase();
+
+  try {
+    const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+    const db = {
+      ...defaultDatabase(),
+      ...parsed
+    };
+
+    db.users = db.users || {};
+    db.messages = Array.isArray(db.messages) ? db.messages : [];
+    db.community = Array.isArray(db.community) ? db.community : [];
+    db.trades = Array.isArray(db.trades) ? db.trades : [];
+
+    for (const [username, user] of Object.entries(db.users)) {
+      db.users[username] = normalizeUser(user, username);
+    }
+
+    return db;
+  } catch {
+    return defaultDatabase();
+  }
+}
+
+const db = loadDatabase();
+
+function persistNow() {
+  const tempFile = `${DB_FILE}.tmp`;
+  fs.writeFileSync(tempFile, JSON.stringify(db, null, 2), 'utf8');
+  fs.renameSync(tempFile, DB_FILE);
+}
+
+let saveTimer = null;
+
+function persist() {
+  if (saveTimer) return;
+
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    try {
+      persistNow();
+    } catch (error) {
+      console.error('Ошибка сохранения базы:', error.message);
+    }
+  }, 80);
+}
+
+function ensureCreator() {
+  const existing = db.users.test67s;
+
+  if (!existing) {
+    db.users.test67s = makeUser(
+      'test67s',
+      bcrypt.hashSync(CREATOR_PASSWORD, 12),
+      {
+        admin: true,
+        premium: true,
+        moderator: true,
+        title: 'Создатель Ультра',
+        frame: 'frame-gold'
+      }
+    );
+
+    persistNow();
+    console.log(
+      'Создан аккаунт test67s. Пароль берётся из CREATOR_PASSWORD либо используется временный пароль.'
+    );
+    return;
+  }
+
+  existing.admin = true;
+  existing.premium = true;
+  existing.moderator = true;
+
+  if (!existing.title) {
+    existing.title = 'Создатель Ультра';
+  }
+
+  persist();
+}
+
+ensureCreator();
+
+const sessions = new Map();
+const onlineCounts = new Map();
+
+function issueSession(username) {
+  const token = crypto.randomBytes(32).toString('hex');
+
+  sessions.set(token, {
+    username,
+    createdAt: now(),
+    adminUnlocked: username === 'test67s'
+  });
+
+  return token;
+}
+
+function getSession(token) {
+  if (!token) return null;
+
+  const session = sessions.get(token);
+  if (!session) return null;
+
+  if (now() - session.createdAt > 30 * DAY) {
+    sessions.delete(token);
+    return null;
+  }
+
+  return session;
+}
+
+function tokenFromRequest(req) {
+  const header = String(req.headers.authorization || '');
+
+  if (!header.startsWith('Bearer ')) {
+    return '';
+  }
+
+  return header.slice(7).trim();
+}
+
+function authFromRequest(req) {
+  const token = tokenFromRequest(req);
+  const session = getSession(token);
+
+  if (!session) return null;
+
+  const user = db.users[session.username];
+  if (!user) return null;
+
+  return {
+    token,
+    session,
+    user
+  };
+}
+
+function banState(user) {
+  if (user.bannedPermanent) {
+    return {
+      type: 'permanent',
+      until: null,
+      reason: user.banReason || 'нарушение правил',
+      message:
+        '🚫 Аккаунт заблокирован НАВСЕГДА. Вы нарушили правила безопасного общения.'
+    };
+  }
+
+  if (user.bannedUntil && user.bannedUntil > now()) {
+    return {
+      type: 'temporary',
+      until: user.bannedUntil,
+      reason: user.banReason || 'нарушение правил',
+      message:
+        `⛔ Вы заблокированы на один день. Первое предупреждение. ` +
+        `Вы заблокированы по причине того, что вы нарушаете правила ` +
+        `и отправляете свои данные или чужие данные в переписку: ` +
+        `${user.banReason || 'нарушение правил'}`
+    };
+  }
+
+  if (user.bannedUntil && user.bannedUntil <= now()) {
+    user.bannedUntil = 0;
+    user.banReason = '';
+    persist();
+  }
+
+  return null;
+}
+
+function applyViolation(user, reason) {
+  const safeReason = cleanText(reason, 180) || 'передача персональных данных';
+
+  user.violations = Number(user.violations || 0) + 1;
+  user.banReason = safeReason;
+
+  if (user.violations <= 1) {
+    user.bannedUntil = now() + DAY;
+    user.bannedPermanent = false;
+  } else {
+    user.bannedUntil = 0;
+    user.bannedPermanent = true;
+  }
+
+  persist();
+  return banState(user);
+}
+
+const EMAIL_RE = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/iu;
+const PHONE_RE = /(?:\+?\d[\s().-]*){10,}/u;
+const CARD_RE = /(?:\d[\s-]*){13,19}/u;
+const ADDRESS_RE =
+  /\b(?:улица|ул\.|проспект|пр-т|переулок|пер\.|дом|д\.|квартира|кв\.|индекс|область|район)\b.{0,80}\d/iu;
+const FULL_NAME_RE =
+  /\b[А-ЯЁ][а-яё]{2,}\s+[А-ЯЁ][а-яё]{2,}\s+[А-ЯЁ][а-яё]{2,}\b/u;
+
+const NUMBER_WORDS = new Set([
+  'ноль',
+  'нуль',
+  'один',
+  'одна',
+  'два',
+  'две',
+  'три',
+  'четыре',
+  'пять',
+  'шесть',
+  'семь',
+  'восемь',
+  'девять',
+  'десять',
+  'одиннадцать',
+  'двенадцать',
+  'тринадцать',
+  'четырнадцать',
+  'пятнадцать',
+  'шестнадцать',
+  'семнадцать',
+  'восемнадцать',
+  'девятнадцать',
+  'двадцать',
+  'тридцать',
+  'сорок',
+  'пятьдесят',
+  'шестьдесят',
+  'семьдесят',
+  'восемьдесят',
+  'девяносто'
+]);
+
+function moderateText(value) {
+  const text = cleanText(value, 6000);
+
+  if (!text) return null;
+
+  if (EMAIL_RE.test(text)) {
+    return 'электронная почта';
+  }
+
+  if (CARD_RE.test(text)) {
+    return 'номер банковской карты';
+  }
+
+  if (PHONE_RE.test(text)) {
+    return 'номер телефона';
+  }
+
+  if (ADDRESS_RE.test(text)) {
+    return 'домашний адрес';
+  }
+
+  if (FULL_NAME_RE.test(text)) {
+    return 'полное ФИО';
+  }
+
+  const words = text
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .split(/[^а-яa-z]+/u)
+    .filter(Boolean);
+
+  const numberWordCount = words.filter((word) =>
+    NUMBER_WORDS.has(word)
+  ).length;
+
+  if (
+    numberWordCount >= 5 &&
+    /\b(?:телефон|номер|позвони|связаться|звони)\b/iu.test(text)
+  ) {
+    return 'номер телефона, записанный словами';
+  }
+
+  if (numberWordCount >= 7) {
+    return 'возможный номер телефона, записанный словами';
+  }
+
+  return null;
+}
+
+function validateDataUrl(value, maxBytes = MAX_ATTACHMENT_BYTES) {
+  const text = String(value || '');
+  const match = text.match(
+    /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/iu
+  );
+
+  if (!match) {
+    throw new Error('Недопустимый формат файла');
+  }
+
+  const bytes = Math.ceil((match[2].length * 3) / 4);
+
+  if (bytes > maxBytes) {
+    throw new Error('Файл слишком большой');
+  }
+
+  return {
+    mime: match[1].toLowerCase(),
+    bytes
+  };
+}
+
+function publicUser(user, own = false) {
+  const equipped = user.gifts.find(
+    (gift) => gift.uid === user.equippedGiftUid
+  );
+
+  const result = {
+    username: user.username,
+    displayName: user.username,
+    avatar: user.avatar || '',
+    premium: Boolean(user.premium),
+    admin: Boolean(user.admin),
+    moderator: Boolean(user.moderator),
+    title: user.title || '',
+    frame: user.frame || 'frame-neon',
+    theme: { ...user.theme },
+    online: onlineCounts.has(user.username),
+    lastSeen: user.lastSeen || user.createdAt,
+    equippedGift: equipped
+      ? {
+          uid: equipped.uid,
+          id: equipped.id,
+          emoji: GIFT_CATALOG.find((item) => item.id === equipped.id)?.emoji || '🎁',
+          upgraded: Boolean(equipped.upgraded)
+        }
+      : null
+  };
+
+  if (own) {
+    result.rubins = Number(user.rubins || 0);
+    result.streak = Number(user.streak || 0);
+    result.lastRewardAt = Number(user.lastRewardAt || 0);
+    result.quickReaction = user.quickReaction || '❤️';
+    result.ghostMode = Boolean(user.ghostMode);
+    result.gifts = user.gifts;
+    result.stickers = user.stickers;
+    result.violations = Number(user.violations || 0);
+    result.banned = banState(user);
+  }
+
+  return result;
+}
+
+function safeMessage(message) {
+  return {
+    id: message.id,
+    chatId: message.chatId,
+    from: message.from,
+    to: message.to,
+    text: message.text || '',
+    type: message.type || 'text',
+    attachment: message.attachment || null,
+    timestamp: message.timestamp,
+    editedAt: message.editedAt || 0,
+    replyTo: message.replyTo || null,
+    bubble: message.bubble || 'normal',
+    spoiler: Boolean(message.spoiler),
+    selfDestruct: message.selfDestruct || 0,
+    expiresAt: message.expiresAt || 0,
+    capsuleAt: message.capsuleAt || 0,
+    readBy: Array.isArray(message.readBy) ? message.readBy : [],
+    reactions: message.reactions || {}
+  };
+}
+
+function safeCommunityPost(post) {
+  return {
+    id: post.id,
+    from: post.from,
+    text: post.text || '',
+    timestamp: post.timestamp,
+    style: post.style || 'garland',
+    reactions: post.reactions || {},
+    superReactions: (post.superReactions || []).filter(
+      (reaction) => reaction.expiresAt > now()
+    )
+  };
+}
+
+function isAdmin(user, session) {
+  return Boolean(
+    user.admin ||
+      user.username === 'test67s' ||
+      (session && session.adminUnlocked)
+  );
+}
+
+function asyncHandler(handler) {
+  return function wrappedHandler(req, res, next) {
+    Promise.resolve(handler(req, res, next)).catch(next);
+  };
+}
+
+function requireAuth(req, res, next) {
+  const auth = authFromRequest(req);
+
+  if (!auth) {
+    return res.status(401).json({ error: 'Требуется вход' });
+  }
+
+  const ban = banState(auth.user);
+
+  if (ban) {
+    return res.status(423).json({
+      error: ban.message,
+      ban
+    });
+  }
+
+  req.auth = auth;
+  next();
+}
+
+function requireAdmin(req, res, next) {
+  const auth = req.auth || authFromRequest(req);
+
+  if (!auth || !isAdmin(auth.user, auth.session)) {
+    return res.status(403).json({ error: 'Недостаточно прав' });
+  }
+
+  req.auth = auth;
+  next();
+}
+
+function giftById(id) {
+  return GIFT_CATALOG.find((gift) => gift.id === Number(id));
+}
+
+function findUser(value) {
+  return db.users[normalizeUsername(value)];
+}
+
+function roomBroadcastUser(user) {
+  io.emit('profile:updated', {
+    user: publicUser(user)
+  });
+}
+
+function generateOfflineAIReply(text) {
+  const value = cleanText(text, 3000).toLowerCase();
+
+  if (!value) {
+    return 'Напиши вопрос, и я попробую помочь.';
+  }
+
+  if (/привет|здравств|хай|hello/u.test(value)) {
+    return 'Привет! Я автономный помощник Ультра. Чем помочь?';
+  }
+
+  if (/код|javascript|html|server|node/u.test(value)) {
+    return 'Могу помочь разобрать код, найти ошибку и предложить структуру проекта. Пришли небольшой фрагмент кода.';
+  }
+
+  if (/как дела|как ты/u.test(value)) {
+    return 'Работаю локально внутри Ультра и готов помогать без внешних кредитов.';
+  }
+
+  if (/спасибо|благодар/u.test(value)) {
+    return 'Пожалуйста! ✨';
+  }
+
+  return (
+    'Я локальный ИИ-помощник без внешнего API. Я понял сообщение: ' +
+    `"${cleanText(text, 180)}". ` +
+    'Попробуй уточнить задачу или попроси меня составить план действий.'
+  );
+}
+
+function visibleMessagesFor(username, target) {
+  const actualTarget =
+    target === 'favorites' ? username : normalizeUsername(target);
+
+  const id =
+    actualTarget === 'ultra-ai'
+      ? chatId(username, 'ultra-ai')
+      : chatId(username, actualTarget);
+
+  return db.messages
+    .filter((message) => message.chatId === id)
+    .filter((message) => {
+      if (message.capsuleAt && message.capsuleAt > now()) {
+        return false;
+      }
+
+      if (message.expiresAt && message.expiresAt <= now()) {
+        return false;
+      }
+
+      return true;
+    })
+    .slice(-500)
+    .map(safeMessage);
+}
+
+function createCommunityPost(author, text) {
+  return {
+    id: uid(),
+    from: author,
+    text: cleanText(text, 5000),
+    timestamp: now(),
+    style: 'garland',
+    reactions: {},
+    superReactions: []
+  };
+}
+
+function disconnectUser(username) {
+  for (const [token, session] of sessions.entries()) {
+    if (session.username === username) {
+      sessions.delete(token);
+    }
+  }
+
+  for (const socket of io.sockets.sockets.values()) {
+    if (socket.username === username) {
+      socket.disconnect(true);
+    }
+  }
+}
+
+function applyEconomyUpdate(user) {
+  io.to(userRoom(user.username)).emit('economy:update', {
+    user: publicUser(user, true)
+  });
+}
+
+/* Авторизация */
+
+app.post(
+  '/api/register',
+  asyncHandler(async (req, res) => {
+    const username = normalizeUsername(req.body?.username);
+    const password = String(req.body?.password || '');
+
+    if (!/^[a-z0-9_]{3,24}$/i.test(username)) {
+      return res.status(400).json({
+        error: 'Ник должен содержать 3–24 латинских символа, цифры или _'
+      });
+    }
+
+    if (password.length < 6 || password.length > 128) {
+      return res.status(400).json({
+        error: 'Пароль должен содержать от 6 до 128 символов'
+      });
+    }
+
+    if (username === 'test67s' || db.users[username]) {
+      return res.status(409).json({ error: 'Такой ник уже занят' });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+
+    db.users[username] = makeUser(username, passwordHash);
+    persist();
+
+    const token = issueSession(username);
+
+    res.json({
+      token,
+      user: publicUser(db.users[username], true)
+    });
+  })
+);
+
+app.post(
+  '/api/login',
+  asyncHandler(async (req, res) => {
+    const username = normalizeUsername(req.body?.username);
+    const password = String(req.body?.password || '');
+    const user = db.users[username];
+
+    if (!user) {
+      return res.status(401).json({ error: 'Неверный ник или пароль' });
+    }
+
+    const passwordCorrect = await bcrypt.compare(password, user.passwordHash);
+
+    if (!passwordCorrect) {
+      return res.status(401).json({ error: 'Неверный ник или пароль' });
+    }
+
+    const ban = banState(user);
+
+    if (ban) {
+      return res.status(423).json({
+        error: ban.message,
+        ban
+      });
+    }
+
+    user.lastSeen = now();
+    persist();
+
+    const token = issueSession(username);
+
+    res.json({
+      token,
+      user: publicUser(user, true)
+    });
+  })
+);
+
+app.post('/api/logout', requireAuth, (req, res) => {
+  sessions.delete(req.auth.token);
+  req.auth.user.lastSeen = now();
+  persist();
+  res.json({ ok: true });
+});
+
+app.get('/api/bootstrap', requireAuth, (req, res) => {
+  const users = Object.values(db.users)
+    .filter((user) => user.username !== req.auth.user.username)
+    .sort((a, b) => a.username.localeCompare(b.username))
+    .map((user) => publicUser(user));
+
+  res.json({
+    me: publicUser(req.auth.user, true),
+    users,
+    community: db.community.map(safeCommunityPost),
+    gifts: GIFT_CATALOG,
+    frames: FRAME_LIST
+  });
+});
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    service: 'ultra-messenger',
+    time: now()
+  });
+});
+
+/* Профиль */
+
+app.put('/api/profile', requireAuth, (req, res) => {
+  const user = req.auth.user;
+  const body = req.body || {};
+
+  if (body.avatar !== undefined) {
+    if (body.avatar === '') {
+      user.avatar = '';
+    } else {
+      try {
+        validateDataUrl(body.avatar, 3 * 1024 * 1024);
+
+        if (!String(body.avatar).toLowerCase().startsWith('data:image/')) {
+          return res.status(400).json({ error: 'Аватар должен быть изображением' });
+        }
+
+        user.avatar = body.avatar;
+      } catch (error) {
+        return res.status(400).json({ error: error.message });
+      }
+    }
+  }
+
+  if (body.frame !== undefined) {
+    if (!FRAME_LIST.includes(String(body.frame))) {
+      return res.status(400).json({ error: 'Неизвестная рамка' });
+    }
+
+    user.frame = String(body.frame);
+  }
+
+  if (body.quickReaction !== undefined) {
+    if (!user.premium) {
+      return res.status(403).json({
+        error: 'Изменение быстрой реакции доступно Ультра Премиум'
+      });
+    }
+
+    const reaction = String(body.quickReaction);
+
+    if (!ALL_REACTIONS.includes(reaction)) {
+      return res.status(400).json({ error: 'Неизвестная реакция' });
+    }
+
+    user.quickReaction = reaction;
+  }
+
+  if (body.ghostMode !== undefined) {
+    if (!user.premium) {
+      return res.status(403).json({
+        error: 'Режим Призрака доступен Ультра Премиум'
+      });
+    }
+
+    user.ghostMode = Boolean(body.ghostMode);
+  }
+
+  if (body.theme !== undefined) {
+    const theme = body.theme || {};
+
+    if (
+      !user.premium &&
+      ['headerStart', 'headerEnd', 'nameStart', 'nameEnd', 'cover'].some(
+        (key) => theme[key] !== undefined
+      )
+    ) {
+      return res.status(403).json({
+        error: 'Расширенный конструктор цвета доступен Ультра Премиум'
+      });
+    }
+
+    const nextTheme = { ...user.theme };
+
+    for (const key of [
+      'accent',
+      'accent2',
+      'headerStart',
+      'headerEnd',
+      'nameStart',
+      'nameEnd'
+    ]) {
+      if (theme[key] !== undefined) {
+        if (!isHexColor(theme[key])) {
+          return res.status(400).json({
+            error: `Неверный цвет: ${key}`
+          });
+        }
+
+        nextTheme[key] = theme[key];
+      }
+    }
+
+    if (theme.cover !== undefined) {
+      if (!COVER_LIST.includes(String(theme.cover))) {
+        return res.status(400).json({ error: 'Неизвестная обложка' });
+      }
+
+      nextTheme.cover = String(theme.cover);
+    }
+
+    user.theme = nextTheme;
+  }
+
+  persist();
+  roomBroadcastUser(user);
+
+  res.json({
+    user: publicUser(user, true)
+  });
+});
+
+/* Сообщения и загрузка переписки */
+
+app.get('/api/messages/:target', requireAuth, (req, res) => {
+  const target = normalizeUsername(decodeURIComponent(req.params.target));
+
+  if (
+    target !== 'ultra-ai' &&
+    target !== 'favorites' &&
+    !db.users[target]
+  ) {
+    return res.status(404).json({ error: 'Пользователь не найден' });
+  }
+
+  res.json({
+    messages: visibleMessagesFor(req.auth.user.username, target)
+  });
+});
+
+/* Ежедневная награда */
+
+app.post('/api/reward', requireAuth, (req, res) => {
+  const user = req.auth.user;
+  const current = now();
+
+  if (
+    user.lastRewardAt &&
+    current - user.lastRewardAt < DAY
+  ) {
+    return res.status(400).json({
+      error: 'Награду можно получать один раз в 24 часа',
+      nextInMs: DAY - (current - user.lastRewardAt)
+    });
+  }
+
+  if (
+    user.lastRewardAt &&
+    current - user.lastRewardAt > DAY * 2
+  ) {
+    user.streak = 0;
+  }
+
+  const dayNumber = (Number(user.streak || 0) % 7) + 1;
+  const amount = dayNumber === 7 ? 500 : 100;
+
+  user.rubins = Number(user.rubins || 0) + amount;
+  user.streak = dayNumber;
+  user.lastRewardAt = current;
+
+  persist();
+  applyEconomyUpdate(user);
+
+  res.json({
+    ok: true,
+    amount,
+    streak: dayNumber,
+    user: publicUser(user, true)
+  });
+});
+
+/* Подарки */
+
+app.post('/api/gifts/buy', requireAuth, (req, res) => {
+  const user = req.auth.user;
+  const gift = giftById(req.body?.giftId);
+
+  if (!gift) {
+    return res.status(404).json({ error: 'Подарок не найден' });
+  }
+
+  if (Number(user.rubins || 0) < gift.price) {
+    return res.status(400).json({ error: 'Недостаточно Ультра-Рубинов' });
+  }
+
+  user.rubins -= gift.price;
+
+  user.gifts.push({
+    uid: uid(),
+    id: gift.id,
+    upgraded: false,
+    createdAt: now()
+  });
+
+  persist();
+  applyEconomyUpdate(user);
+
+  res.json({
+    ok: true,
+    user: publicUser(user, true)
+  });
+});
+
+app.post('/api/gifts/upgrade', requireAuth, (req, res) => {
+  const user = req.auth.user;
+  const owned = user.gifts.find(
+    (gift) => gift.uid === String(req.body?.giftUid)
+  );
+
+  if (!owned) {
+    return res.status(404).json({ error: 'Подарок не найден' });
+  }
+
+  if (owned.upgraded) {
+    return res.status(400).json({ error: 'Подарок уже улучшен' });
+  }
+
+  if (Number(user.rubins || 0) < 500) {
+    return res.status(400).json({ error: 'Нужно 500 Ультра-Рубинов' });
+  }
+
+  user.rubins -= 500;
+  owned.upgraded = true;
+
+  persist();
+  applyEconomyUpdate(user);
+
+  res.json({
+    ok: true,
+    user: publicUser(user, true)
+  });
+});
+
+app.post('/api/gifts/equip', requireAuth, (req, res) => {
+  const user = req.auth.user;
+  const giftUid = String(req.body?.giftUid || '');
+
+  if (giftUid && !user.gifts.some((gift) => gift.uid === giftUid)) {
+    return res.status(404).json({ error: 'Подарок не найден' });
+  }
+
+  user.equippedGiftUid = giftUid || null;
+
+  persist();
+  roomBroadcastUser(user);
+
+  res.json({
+    ok: true,
+    user: publicUser(user, true)
+  });
+});
+
+/* Стикеры */
+
+app.post('/api/stickers', requireAuth, (req, res) => {
+  const user = req.auth.user;
+  const dataUrl = String(req.body?.dataUrl || '');
+
+  try {
+    const meta = validateDataUrl(dataUrl, 2 * 1024 * 1024);
+
+    if (!meta.mime.startsWith('image/')) {
+      return res.status(400).json({ error: 'Стикер должен быть изображением' });
+    }
+
+    user.stickers.push({
+      id: uid(),
+      name: cleanText(req.body?.name || 'Мой стикер', 80),
+      dataUrl,
+      createdAt: now()
+    });
+
+    persist();
+
+    res.json({
+      ok: true,
+      user: publicUser(user, true)
+    });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+/* P2P-обмен рубинами */
+
+app.post('/api/trade', requireAuth, (req, res) => {
+  const from = req.auth.user;
+  const target = findUser(req.body?.to);
+  const amount = Math.floor(Number(req.body?.amount));
+
+  if (!target || target.username === from.username) {
+    return res.status(400).json({ error: 'Неверный получатель' });
+  }
+
+  if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 100000000) {
+    return res.status(400).json({ error: 'Неверная сумма' });
+  }
+
+  if (Number(from.rubins || 0) < amount) {
+    return res.status(400).json({ error: 'Недостаточно рубинов' });
+  }
+
+  from.rubins -= amount;
+  target.rubins = Number(target.rubins || 0) + amount;
+
+  db.trades.push({
+    id: uid(),
+    from: from.username,
+    to: target.username,
+    amount,
+    timestamp: now()
+  });
+
+  persist();
+  applyEconomyUpdate(from);
+  applyEconomyUpdate(target);
+
+  res.json({
+    ok: true,
+    amount,
+    user: publicUser(from, true)
+  });
+});
+
+app.get('/api/leaderboard', requireAuth, (_req, res) => {
+  const list = Object.values(db.users)
+    .sort((a, b) => Number(b.rubins || 0) - Number(a.rubins || 0))
+    .slice(0, 100)
+    .map((user, index) => ({
+      place: index + 1,
+      username: user.username,
+      avatar: user.avatar || '',
+      premium: Boolean(user.premium),
+      title: user.title || '',
+      rubins: Number(user.rubins || 0)
+    }));
+
+  res.json({ leaderboard: list });
+});
+
+/* Мини-игра PHONE AVTO */
+
+app.post('/api/game/deal', requireAuth, (req, res) => {
+  const user = req.auth.user;
+  const dealId = cleanText(req.body?.dealId, 100);
+
+  if (!/^[a-z0-9-]{8,100}$/i.test(dealId)) {
+    return res.status(400).json({ error: 'Неверный идентификатор сделки' });
+  }
+
+  if (user.gameDealIds.includes(dealId)) {
+    return res.json({
+      ok: true,
+      amount: 0,
+      user: publicUser(user, true)
+    });
+  }
+
+  if (user.gameDealIds.length > 500) {
+    user.gameDealIds = user.gameDealIds.slice(-300);
+  }
+
+  user.gameDealIds.push(dealId);
+  user.rubins = Number(user.rubins || 0) + 50;
+
+  persist();
+  applyEconomyUpdate(user);
+
+  res.json({
+    ok: true,
+    amount: 50,
+    user: publicUser(user, true)
+  });
+});
+
+/* Администрация */
+
+app.post('/api/admin/unlock', requireAuth, (req, res) => {
+  const code = String(req.body?.code || '');
+
+  if (
+    code !== ADMIN_CODE &&
+    req.auth.user.username !== 'test67s'
+  ) {
+    return res.status(403).json({ error: 'Неверный код администратора' });
+  }
+
+  req.auth.session.adminUnlocked = true;
+
+  res.json({
+    ok: true,
+    admin: true
+  });
+});
+
+app.get('/api/admin/overview', requireAuth, requireAdmin, (req, res) => {
+  const users = Object.values(db.users).map((user) => ({
+    username: user.username,
+    premium: Boolean(user.premium),
+    admin: Boolean(user.admin),
+    moderator: Boolean(user.moderator),
+    title: user.title || '',
+    rubins: Number(user.rubins || 0),
+    banned: Boolean(banState(user)),
+    passwordStoredAs: 'bcrypt-hash',
+    passwordHashFingerprint: crypto
+      .createHash('sha256')
+      .update(user.passwordHash)
+      .digest('hex')
+      .slice(0, 12)
+  }));
+
+  res.json({
+    users,
+    community: db.community.map(safeCommunityPost)
+  });
+});
+
+app.post('/api/admin/action', requireAuth, requireAdmin, (req, res) => {
+  const action = String(req.body?.action || '');
+  const actor = req.auth.user;
+
+  if (action === 'communityPost') {
+    const text = cleanText(req.body?.text, 5000);
+    const reason = moderateText(text);
+
+    if (reason) {
+      return res.status(400).json({
+        error: `Пост заблокирован: ${reason}`
+      });
+    }
+
+    const post = createCommunityPost(actor.username, text);
+    db.community.push(post);
+    persist();
+
+    io.emit('community:new', {
+      post: safeCommunityPost(post)
+    });
+
+    return res.json({
+      ok: true,
+      post: safeCommunityPost(post)
+    });
+  }
+
+  const target = findUser(req.body?.target);
+
+  if (!target) {
+    return res.status(404).json({ error: 'Пользователь не найден' });
+  }
+
+  if (action === 'awardRubins') {
+    const amount = Math.floor(Number(req.body?.amount));
+
+    if (!Number.isSafeInteger(amount) || amount < 0 || amount > 1000000000) {
+      return res.status(400).json({ error: 'Неверное количество рубинов' });
+    }
+
+    target.rubins = Number(target.rubins || 0) + amount;
+  } else if (action === 'premium') {
+    target.premium = Boolean(req.body?.value);
+  } else if (action === 'moderator') {
+    target.moderator = Boolean(req.body?.value);
+  } else if (action === 'title') {
+    target.title = cleanText(req.body?.title, 80);
+  } else if (action === 'gift') {
+    const gift = giftById(req.body?.giftId);
+    const quantity = Math.min(
+      50,
+      Math.max(1, Math.floor(Number(req.body?.quantity || 1)))
+    );
+
+    if (!gift) {
+      return res.status(404).json({ error: 'Подарок не найден' });
+    }
+
+    for (let index = 0; index < quantity; index += 1) {
+      target.gifts.push({
+        uid: uid(),
+        id: gift.id,
+        upgraded: false,
+        createdAt: now()
+      });
+    }
+  } else if (action === 'ban') {
+    const permanent = Boolean(req.body?.permanent);
+
+    if (permanent) {
+      target.bannedPermanent = true;
+      target.bannedUntil = 0;
+    } else {
+      const days = Math.min(
+        365,
+        Math.max(1, Number(req.body?.days || 1))
+      );
+
+      target.bannedUntil = now() + days * DAY;
+      target.bannedPermanent = false;
+    }
+
+    target.banReason = cleanText(req.body?.reason || 'решение администрации', 180);
+    disconnectUser(target.username);
+  } else if (action === 'unban') {
+    target.bannedPermanent = false;
+    target.bannedUntil = 0;
+    target.banReason = '';
+  } else if (action === 'delete') {
+    if (
+      target.username === 'test67s' ||
+      target.username === actor.username
+    ) {
+      return res.status(400).json({
+        error: 'Нельзя удалить аккаунт создателя или текущий аккаунт'
+      });
+    }
+
+    delete db.users[target.username];
+    db.messages = db.messages.filter(
+      (message) =>
+        message.from !== target.username &&
+        message.to !== target.username
+    );
+
+    disconnectUser(target.username);
+    persist();
+
+    io.emit('account:deleted', {
+      username: target.username
+    });
+
+    return res.json({ ok: true });
+  } else {
+    return res.status(400).json({ error: 'Неизвестное действие' });
+  }
+
+  persist();
+  applyEconomyUpdate(target);
+  roomBroadcastUser(target);
+
+  res.json({
+    ok: true,
+    user: publicUser(target, true)
+  });
+});
+
+app.post('/api/emergency-unban', (req, res) => {
+  const code = String(req.body?.code || '');
+  const username = normalizeUsername(req.body?.username);
+
+  if (code !== ADMIN_CODE) {
+    return res.status(403).json({ error: 'Неверный код' });
+  }
+
+  const user = db.users[username];
+
+  if (!user) {
+    return res.status(404).json({ error: 'Аккаунт не найден' });
+  }
+
+  user.bannedPermanent = false;
+  user.bannedUntil = 0;
+  user.banReason = '';
+
+  persist();
+
+  res.json({ ok: true });
+});
+
+/* Защита статических файлов */
+
+app.use((req, res, next) => {
+  let requestPath = req.path;
+
+  try {
+    requestPath = decodeURIComponent(requestPath);
+  } catch {
+    return res.status(400).end();
+  }
+
+  const forbidden =
+    requestPath === '/server.js' ||
+    requestPath === '/database.json' ||
+    requestPath.startsWith('/.') ||
+    requestPath.includes('/.');
+
+  if (forbidden) {
+    return res.status(404).end();
+  }
+
+  next();
+});
+
+app.use(
+  express.static(ROOT, {
+    dotfiles: 'deny',
+    index: false,
+    maxAge: '1h'
+  })
+);
+
+app.get('/', (_req, res) => {
+  res.sendFile(path.join(ROOT, 'index.html'));
+});
+
+app.get('*', (req, res) => {
+  if (req.path.startsWith('/api/')) {
+    return res.status(404).json({ error: 'API route not found' });
+  }
+
+  res.sendFile(path.join(ROOT, 'index.html'));
+});
+
+/* Socket.IO */
+
+io.use((socket, next) => {
+  const token = String(socket.handshake.auth?.token || '');
+  const session = getSession(token);
+
+  if (!session) {
+    return next(new Error('UNAUTHORIZED'));
+  }
+
+  const user = db.users[session.username];
+
+  if (!user) {
+    return next(new Error('UNAUTHORIZED'));
+  }
+
+  const ban = banState(user);
+
+  if (ban) {
+    return next(new Error(`BANNED:${JSON.stringify(ban)}`));
+  }
+
+  socket.session = session;
+  socket.username = user.username;
+
+  next();
+});
+
+function setPresence(username, online) {
+  const user = db.users[username];
+
+  if (!user) return;
+
+  if (online) {
+    onlineCounts.set(username, (onlineCounts.get(username) || 0) + 1);
+  } else {
+    const count = Math.max(0, (onlineCounts.get(username) || 1) - 1);
+
+    if (count === 0) {
+      onlineCounts.delete(username);
+      user.lastSeen = now();
+      persist();
+    } else {
+      onlineCounts.set(username, count);
+    }
+  }
+
+  io.emit('presence', {
+    username,
+    online: onlineCounts.has(username),
+    lastSeen: user.lastSeen
+  });
+}
+
+function emitMessageToParticipants(message) {
+  const participants = new Set([message.from, message.to]);
+
+  for (const username of participants) {
+    if (username && username !== 'ultra-ai') {
+      io.to(userRoom(username)).emit('message:new', safeMessage(message));
+    }
+  }
+}
+
+function emitReactionToParticipants(message) {
+  const participants = new Set([message.from, message.to]);
+
+  for (const username of participants) {
+    if (username && username !== 'ultra-ai') {
+      io.to(userRoom(username)).emit('message:reactions', {
+        id: message.id,
+        reactions: message.reactions || {}
+      });
+    }
+  }
+}
+
+io.on('connection', (socket) => {
+  const username = socket.username;
+  const user = db.users[username];
+
+  socket.join(userRoom(username));
+  setPresence(username, true);
+
+  socket.emit('session:ready', {
+    user: publicUser(user, true)
+  });
+
+  socket.on('moderation:check', (payload = {}) => {
+    const currentUser = db.users[socket.username];
+    const reason = moderateText(payload.text);
+
+    if (!reason || !currentUser) return;
+
+    const ban = applyViolation(currentUser, reason);
+
+    socket.emit('banned', ban);
+
+    setTimeout(() => {
+      socket.disconnect(true);
+    }, 250);
+  });
+
+  socket.on('typing', (payload = {}) => {
+    const target = normalizeUsername(payload.to);
+
+    if (!target || !db.users[target]) return;
+
+    io.to(userRoom(target)).emit('typing', {
+      from: socket.username,
+      typing: Boolean(payload.typing)
+    });
+  });
+
+  socket.on('message:send', (payload = {}, callback) => {
+    const done = typeof callback === 'function' ? callback : () => {};
+    const currentUser = db.users[socket.username];
+
+    if (!currentUser) {
+      return done({ ok: false, error: 'Аккаунт не найден' });
+    }
+
+    const target = normalizeUsername(payload.to);
+
+    if (
+      !target ||
+      (target !== 'ultra-ai' &&
+        target !== 'favorites' &&
+        !db.users[target])
+    ) {
+      return done({ ok: false, error: 'Получатель не найден' });
+    }
+
+    const actualTarget =
+      target === 'favorites' ? currentUser.username : target;
+
+    const text = cleanText(payload.text, 5000);
+    const reason = moderateText(text);
+
+    if (reason) {
+      const ban = applyViolation(currentUser, reason);
+      socket.emit('banned', ban);
+      return done({ ok: false, banned: true, ban });
+    }
+
+    let attachment = null;
+
+    if (payload.attachment) {
+      try {
+        const dataUrl = String(payload.attachment.dataUrl || '');
+        const meta = validateDataUrl(dataUrl);
+
+        attachment = {
+          dataUrl,
+          mime: meta.mime,
+          name: cleanText(payload.attachment.name || 'файл', 120),
+          size: meta.bytes
+        };
+      } catch (error) {
+        return done({ ok: false, error: error.message });
+      }
+    }
+
+    if (!text && !attachment) {
+      return done({ ok: false, error: 'Пустое сообщение' });
+    }
+
+    const requestedType = String(payload.type || '');
+    const allowedTypes = new Set(['text', 'photo', 'file', 'voice', 'sticker']);
+    const type = allowedTypes.has(requestedType)
+      ? requestedType
+      : attachment?.mime.startsWith('image/')
+        ? 'photo'
+        : attachment?.mime.startsWith('audio/')
+          ? 'voice'
+          : 'text';
+
+    let bubble = String(payload.bubble || 'normal');
+
+    if (!BASIC_BUBBLES.has(bubble) && !PREMIUM_BUBBLES.has(bubble)) {
+      bubble = 'normal';
+    }
+
+    if (PREMIUM_BUBBLES.has(bubble) && !currentUser.premium) {
+      bubble = 'normal';
+    }
+
+    const selfDestructValue = Number(payload.selfDestruct || 0);
+    const selfDestruct =
+      selfDestructValue === 10 || selfDestructValue === 60
+        ? selfDestructValue
+        : 0;
+
+    const capsuleAt = Number(payload.capsuleAt || 0);
+    const safeCapsuleAt =
+      Number.isFinite(capsuleAt) &&
+      capsuleAt > now() &&
+      capsuleAt <= now() + 30 * DAY
+        ? capsuleAt
+        : 0;
+
+    const message = {
+      id: uid(),
+      chatId: chatId(currentUser.username, actualTarget),
+      from: currentUser.username,
+      to: actualTarget,
+      text,
+      type,
+      attachment,
+      timestamp: now(),
+      editedAt: 0,
+      replyTo: cleanText(payload.replyTo || '', 100) || null,
+      bubble,
+      spoiler: Boolean(payload.spoiler),
+      selfDestruct,
+      expiresAt: selfDestruct ? now() + selfDestruct * 1000 : 0,
+      capsuleAt: safeCapsuleAt,
+      readBy: [],
+      reactions: {}
+    };
+
+    db.messages.push(message);
+    persist();
+
+    emitMessageToParticipants(message);
+    done({ ok: true, message: safeMessage(message) });
+
+    if (actualTarget === 'ultra-ai') {
+      setTimeout(() => {
+        const botMessage = {
+          id: uid(),
+          chatId: chatId(currentUser.username, 'ultra-ai'),
+          from: 'ultra-ai',
+          to: currentUser.username,
+          text: generateOfflineAIReply(text),
+          type: 'text',
+          attachment: null,
+          timestamp: now(),
+          editedAt: 0,
+          replyTo: message.id,
+          bubble: 'space',
+          spoiler: false,
+          selfDestruct: 0,
+          expiresAt: 0,
+          capsuleAt: 0,
+          readBy: [],
+          reactions: {}
+        };
+
+        db.messages.push(botMessage);
+        persist();
+        emitMessageToParticipants(botMessage);
+      }, 650);
+    }
+  });
+
+  socket.on('message:edit', (payload = {}, callback) => {
+    const done = typeof callback === 'function' ? callback : () => {};
+    const message = db.messages.find(
+      (item) => item.id === String(payload.id || '')
+    );
+
+    if (!message || message.from !== socket.username) {
+      return done({ ok: false, error: 'Сообщение нельзя изменить' });
+    }
+
+    const text = cleanText(payload.text, 5000);
+    const reason = moderateText(text);
+
+    if (reason) {
+      const ban = applyViolation(db.users[socket.username], reason);
+      socket.emit('banned', ban);
+      return done({ ok: false, ban });
+    }
+
+    if (!text) {
+      return done({ ok: false, error: 'Пустой текст' });
+    }
+
+    message.text = text;
+    message.editedAt = now();
+
+    persist();
+
+    const safe = safeMessage(message);
+
+    for (const participant of new Set([message.from, message.to])) {
+      if (participant !== 'ultra-ai') {
+        io.to(userRoom(participant)).emit('message:updated', safe);
+      }
+    }
+
+    done({ ok: true });
+  });
+
+  socket.on('message:delete', (payload = {}, callback) => {
+    const done = typeof callback === 'function' ? callback : () => {};
+    const index = db.messages.findIndex(
+      (item) => item.id === String(payload.id || '')
+    );
+
+    if (index < 0 || db.messages[index].from !== socket.username) {
+      return done({ ok: false, error: 'Сообщение нельзя удалить' });
+    }
+
+    const message = db.messages[index];
+    db.messages.splice(index, 1);
+    persist();
+
+    for (const participant of new Set([message.from, message.to])) {
+      if (participant !== 'ultra-ai') {
+        io.to(userRoom(participant)).emit('message:deleted', {
+          id: message.id
+        });
+      }
+    }
+
+    done({ ok: true });
+  });
+
+  socket.on('message:read', (payload = {}) => {
+    const message = db.messages.find(
+      (item) => item.id === String(payload.id || '')
+    );
+
+    const currentUser = db.users[socket.username];
+
+    if (
+      !message ||
+      !currentUser ||
+      message.to !== currentUser.username ||
+      currentUser.ghostMode
+    ) {
+      return;
+    }
+
+    message.readBy = Array.isArray(message.readBy)
+      ? message.readBy
+      : [];
+
+    if (!message.readBy.includes(currentUser.username)) {
+      message.readBy.push(currentUser.username);
+      persist();
+
+      if (message.from !== 'ultra-ai') {
+        io.to(userRoom(message.from)).emit('message:read', {
+          id: message.id,
+          by: currentUser.username
+        });
+      }
+    }
+  });
+
+  socket.on('message:react', (payload = {}, callback) => {
+    const done = typeof callback === 'function' ? callback : () => {};
+    const message = db.messages.find(
+      (item) => item.id === String(payload.id || '')
+    );
+    const emoji = String(payload.emoji || '');
+    const currentUser = db.users[socket.username];
+
+    if (!message || !currentUser || !ALL_REACTIONS.includes(emoji)) {
+      return done({ ok: false, error: 'Неверная реакция' });
+    }
+
+    if (
+      message.from !== currentUser.username &&
+      message.to !== currentUser.username
+    ) {
+      return done({ ok: false, error: 'Нет доступа к сообщению' });
+    }
+
+    if (PREMIUM_REACTIONS.includes(emoji) && !currentUser.premium) {
+      return done({
+        ok: false,
+        error: 'Эта реакция доступна Ультра Премиум'
+      });
+    }
+
+    message.reactions = message.reactions || {};
+
+    for (const [reaction, users] of Object.entries(message.reactions)) {
+      message.reactions[reaction] = Array.isArray(users)
+        ? users.filter((name) => name !== currentUser.username)
+        : [];
+    }
+
+    const existingUsers = Array.isArray(message.reactions[emoji])
+      ? message.reactions[emoji]
+      : [];
+
+    const hadSame = existingUsers.includes(currentUser.username);
+
+    if (hadSame) {
+      message.reactions[emoji] = existingUsers.filter(
+        (name) => name !== currentUser.username
+      );
+    } else {
+      if (currentUser.premium) {
+        const count = Object.values(message.reactions).filter((users) =>
+          Array.isArray(users) && users.includes(currentUser.username)
+        ).length;
+
+        if (count >= 3) {
+          return done({
+            ok: false,
+            error: 'Премиум-пользователь может поставить до 3 реакций'
+          });
+        }
+      }
+
+      message.reactions[emoji] = [...existingUsers, currentUser.username];
+    }
+
+    persist();
+    emitReactionToParticipants(message);
+
+    done({
+      ok: true,
+      reactions: message.reactions
+    });
+  });
+
+  socket.on('community:post', (payload = {}, callback) => {
+    const done = typeof callback === 'function' ? callback : () => {};
+    const currentUser = db.users[socket.username];
+
+    if (!currentUser || !isAdmin(currentUser, socket.session) && !currentUser.moderator) {
+      return done({
+        ok: false,
+        error: 'Публиковать могут только админы и модераторы'
+      });
+    }
+
+    const text = cleanText(payload.text, 5000);
+    const reason = moderateText(text);
+
+    if (reason) {
+      return done({
+        ok: false,
+        error: `Пост заблокирован: ${reason}`
+      });
+    }
+
+    const post = createCommunityPost(currentUser.username, text);
+    db.community.push(post);
+    persist();
+
+    io.emit('community:new', {
+      post: safeCommunityPost(post)
+    });
+
+    done({
+      ok: true,
+      post: safeCommunityPost(post)
+    });
+  });
+
+  socket.on('community:react', (payload = {}, callback) => {
+    const done = typeof callback === 'function' ? callback : () => {};
+    const currentUser = db.users[socket.username];
+    const post = db.community.find(
+      (item) => item.id === String(payload.id || '')
+    );
+    const emoji = String(payload.emoji || '❤️');
+    const superReaction = Boolean(payload.super);
+
+    if (!currentUser || !post || !ALL_REACTIONS.includes(emoji)) {
+      return done({ ok: false, error: 'Неверная реакция' });
+    }
+
+    post.reactions = post.reactions || {};
+
+    if (superReaction) {
+      const cost = 25;
+
+      if (Number(currentUser.rubins || 0) < cost) {
+        return done({
+          ok: false,
+          error: 'Для супер-реакции нужно 25 рубинов'
+        });
+      }
+
+      currentUser.rubins -= cost;
+      post.superReactions = Array.isArray(post.superReactions)
+        ? post.superReactions
+        : [];
+
+      post.superReactions.push({
+        id: uid(),
+        username: currentUser.username,
+        emoji,
+        createdAt: now(),
+        expiresAt: now() + 10000,
+        cancelled: false
+      });
+
+      persist();
+      applyEconomyUpdate(currentUser);
+
+      io.emit('community:updated', {
+        post: safeCommunityPost(post)
+      });
+
+      return done({
+        ok: true,
+        super: true,
+        undoForMs: 10000
+      });
+    }
+
+    for (const [reaction, users] of Object.entries(post.reactions)) {
+      post.reactions[reaction] = Array.isArray(users)
+        ? users.filter((name) => name !== currentUser.username)
+        : [];
+    }
+
+    const users = Array.isArray(post.reactions[emoji])
+      ? post.reactions[emoji]
+      : [];
+
+    if (!users.includes(currentUser.username)) {
+      post.reactions[emoji] = [...users, currentUser.username];
+    }
+
+    persist();
+
+    io.emit('community:updated', {
+      post: safeCommunityPost(post)
+    });
+
+    done({
+      ok: true,
+      post: safeCommunityPost(post)
+    });
+  });
+
+  socket.on('community:cancel-super', (payload = {}, callback) => {
+    const done = typeof callback === 'function' ? callback : () => {};
+    const currentUser = db.users[socket.username];
+    const post = db.community.find(
+      (item) => item.id === String(payload.id || '')
+    );
+
+    if (!currentUser || !post) {
+      return done({ ok: false, error: 'Пост не найден' });
+    }
+
+    const reaction = (post.superReactions || []).find(
+      (item) =>
+        item.username === currentUser.username &&
+        item.expiresAt > now() &&
+        !item.cancelled
+    );
+
+    if (!reaction) {
+      return done({ ok: false, error: 'Отменить реакцию уже нельзя' });
+    }
+
+    reaction.cancelled = true;
+    currentUser.rubins = Number(currentUser.rubins || 0) + 25;
+
+    persist();
+    applyEconomyUpdate(currentUser);
+
+    io.emit('community:updated', {
+      post: safeCommunityPost(post)
+    });
+
+    done({ ok: true });
+  });
+
+  function forwardCall(eventName, payload) {
+    const target = normalizeUsername(payload?.to);
+
+    if (!target || !db.users[target] || target === socket.username) {
+      return;
+    }
+
+    io.to(userRoom(target)).emit(eventName, {
+      from: socket.username,
+      ...payload
+    });
+  }
+
+  socket.on('call-user', (payload) => {
+    forwardCall('incoming-call', payload);
+  });
+
+  socket.on('make-answer', (payload) => {
+    forwardCall('make-answer', payload);
+  });
+
+  socket.on('ice-candidate', (payload) => {
+    forwardCall('ice-candidate', payload);
+  });
+
+  socket.on('reject-call', (payload) => {
+    forwardCall('reject-call', payload);
+  });
+
+  socket.on('end-call', (payload) => {
+    forwardCall('end-call', payload);
+  });
+
+  socket.on('disconnect', () => {
+    setPresence(username, false);
+  });
+});
+
+setInterval(() => {
+  const current = now();
+
+  db.messages = db.messages.filter(
+    (message) => !message.expiresAt || message.expiresAt > current
+  );
+
+  for (const post of db.community) {
+    post.superReactions = (post.superReactions || []).filter(
+      (reaction) => reaction.expiresAt > current && !reaction.cancelled
+    );
+  }
+
+  persist();
+}, 30000);
+
+process.on('SIGTERM', () => {
+  persistNow();
+  server.close(() => process.exit(0));
+});
+
+process.on('SIGINT', () => {
+  persistNow();
+  server.close(() => process.exit(0));
+});
+
+app.use((error, _req, res, _next) => {
+  console.error(error);
+
+  if (res.headersSent) return;
+
+  res.status(500).json({
+    error: 'Внутренняя ошибка сервера'
+  });
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Ultra Messenger запущен на порту ${PORT}`);
+});
